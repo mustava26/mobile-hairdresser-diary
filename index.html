@@ -1,0 +1,104 @@
+<!doctype html><html lang="en-GB"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#5b2a5e"><title>Hairdresser: appointments and mileage</title>
+<link rel="manifest" href="manifest.json"><link rel="icon" href="icon-192.png">
+<style>
+:root{--bg:#f3f1f6;--card:#fff;--ink:#241a2b;--plum:#5b2a5e;--btn:#fff;--teal:#0f766e;color-scheme:light dark}
+@media(prefers-color-scheme:dark){:root{--bg:#18121d;--card:#261d2d;--ink:#f1eaf5;--plum:#d7a6da;--btn:#241a2b;--teal:#5fd0c2}}
+body{margin:0 auto;max-width:34rem;padding:12px 12px 90px;font:16px system-ui,sans-serif;background:var(--bg);color:var(--ink)}
+h1,h2{color:var(--plum);margin:.5em 0}
+input,select,textarea,button{font:inherit;box-sizing:border-box;padding:10px;border-radius:8px;border:1px solid #8886;background:var(--card);color:var(--ink)}
+button{background:var(--plum);color:var(--btn);border:0}
+label{display:block;margin:8px 0}label input,label textarea{display:block;width:100%}
+.stop{background:var(--card);padding:12px;border-radius:12px;cursor:pointer}
+.leg{border-left:4px dotted var(--teal);margin-left:20px;padding:8px 14px}.leg input{width:5.5em}
+.warn{color:#c2410c;font-weight:600}
+nav{position:fixed;bottom:0;left:0;right:0;display:flex;gap:6px;padding:8px;background:var(--card)}nav button{flex:1}
+dialog{width:min(30rem,92vw);border:0;border-radius:14px;background:var(--bg);color:var(--ink)}
+.jobs label{display:flex;gap:8px}.jobs input{width:auto}
+</style>
+<main id="m"></main><dialog id="d"></dialog>
+<nav><button onclick="go('diary')">Diary</button><button onclick="go('totals')">Totals</button><button onclick="go('settings')">Settings</button></nav>
+<script>
+const $=s=>document.querySelector(s), esc=s=>String(s??'').replace(/[&<>"]/g,c=>`&#${c.charCodeAt(0)};`);
+const iso=d=>new Date(d-d.getTimezoneOffset()*6e4).toISOString().slice(0,10);
+let S={home:'',services:[['Blow-dry',25],['Cut',30],['Colour',60],['Extensions',150]].map(([name,price],i)=>({id:'s'+i,name,price})),appts:[],legs:{},geo:{}};
+try{Object.assign(S,JSON.parse(localStorage.round||'{}'))}catch(e){}
+let day=iso(new Date()), view='diary';
+const save=()=>{try{localStorage.round=JSON.stringify(S)}catch(e){alert('Could not save on this device')}};
+const go=v=>{view=v;draw()};
+const onDay=d=>S.appts.filter(a=>a.date===d).sort((a,b)=>a.time.localeCompare(b.time));
+function legsFor(d){const a=onDay(d);if(!a.length)return[];const p=[S.home,...a.map(x=>x.address),S.home];return p.slice(1).map((to,i)=>({from:p[i],to,key:[d,p[i],to].join('|')}))}
+const mins=t=>+t.slice(0,2)*60+ +t.slice(3);
+function draw(){
+ const m=$('#m');
+ if(view==='diary'){
+  const a=onDay(day),L=legsFor(day);let total=0;
+  const leg=(l,i)=>{const v=S.legs[l.key]||{};total+=+v.mi||0;
+   const late=i>0&&a[i]&&v.min&&mins(a[i-1].time)+ +a[i-1].mins+v.min>mins(a[i].time);
+   return `<div class="leg">${i===a.length?'Drive home':'Drive'}: <input type="number" step="0.1" min="0" inputmode="decimal" aria-label="Miles" value="${v.mi??''}" onchange="setMiles(${i},this.value)"> miles${v.min?`, about ${v.min} min`:''}${late?'<div class="warn">Not enough time to get there</div>':''}</div>`};
+  const body=a.map((x,i)=>leg(L[i],i)+`<div class="stop" tabindex="0" onclick="edit('${x.id}')" onkeydown="if(event.key==='Enter')edit('${x.id}')"><b>${esc(x.time)} ${esc(x.client)}</b> £${(+x.price).toFixed(2)}<br>${esc(x.jobs.join(', '))} (${x.mins} min)<br>${esc(x.address)}<br><small>${esc(x.notes)}</small></div>`).join('')+(a.length?leg(L[a.length],a.length):'<p>No appointments yet. Add one below.</p>');
+  m.innerHTML=`<h1>Hairdresser</h1><input type="date" value="${day}" onchange="day=this.value||day;draw()" aria-label="Day">
+  ${S.home?'':'<p class="warn">Add your home address in Settings first.</p>'}${body}
+  <p><b>${total.toFixed(1)} miles, £${a.reduce((s,x)=>s+ +x.price,0).toFixed(2)}</b></p>
+  <button onclick="edit()">Add appointment</button> <button onclick="work(this)">Work out miles</button>
+  <p><small>Route data © OpenStreetMap contributors. Check estimates before relying on them.</small></p>`;
+ }else if(view==='totals'){
+  const M={};const get=k=>M[k]??={mi:0,gbp:0};
+  S.appts.forEach(a=>get(a.date.slice(0,7)).gbp+=+a.price);
+  [...new Set(S.appts.map(a=>a.date))].forEach(d=>legsFor(d).forEach(l=>get(d.slice(0,7)).mi+=+S.legs[l.key]?.mi||0));
+  m.innerHTML='<h1>Totals</h1>'+Object.keys(M).sort().reverse().map(k=>`<h2>${k}</h2><p>${M[k].mi.toFixed(1)} miles<br>£${M[k].gbp.toFixed(2)} booked</p>`).join('')+'<button onclick="csv()">Download mileage (CSV)</button>';
+ }else{
+  m.innerHTML=`<h1>Settings</h1><label>Home address and postcode<input value="${esc(S.home)}" onchange="S.home=this.value.trim();save()"></label>
+  <h2>Standard prices</h2>${S.services.map((s,i)=>`<p><input value="${esc(s.name)}" aria-label="Job" onchange="S.services[${i}].name=this.value;save()"> £<input type="number" style="width:5em" value="${s.price}" aria-label="Price" onchange="S.services[${i}].price=+this.value;save()"> <button onclick="S.services.splice(${i},1);save();draw()">Remove</button></p>`).join('')}
+  <button onclick="S.services.push({id:'s'+Date.now(),name:'New job',price:0});save();draw()">Add job</button>
+  <h2>Backup</h2><button onclick="file('hairdresser-backup.json',JSON.stringify(S))">Save backup</button>
+  <label>Restore a backup (replaces everything here)<input type="file" accept=".json" onchange="restore(this.files[0])"></label>`;
+ }
+}
+function setMiles(i,v){const k=legsFor(day)[i].key;if(v==='')delete S.legs[k];else S.legs[k]={...S.legs[k],mi:+v};save();draw()}
+async function locate(q){
+ if(S.geo[q])return S.geo[q];
+ await new Promise(r=>setTimeout(r,1100));
+ const r=await(await fetch('https://nominatim.openstreetmap.org/search?format=json&limit=1&countrycodes=gb&q='+encodeURIComponent(q))).json();
+ if(!r[0])throw Error('Could not find: '+q);
+ return S.geo[q]=r[0].lon+','+r[0].lat;
+}
+async function work(btn){
+ if(!S.home)return alert('Add your home address in Settings first.');
+ btn.disabled=true;btn.textContent='Working…';
+ try{for(const l of legsFor(day)){
+  if(S.legs[l.key])continue;
+  const a=await locate(l.from),b=await locate(l.to);
+  const j=await(await fetch(`https://router.project-osrm.org/route/v1/driving/${a};${b}?overview=false`)).json();
+  if(!j.routes)throw Error('No route found');
+  S.legs[l.key]={mi:+(j.routes[0].distance/1609.344).toFixed(1),min:Math.ceil(j.routes[0].duration/60)};
+ }}catch(e){alert(e.message+'. Try the street and postcode, or type the miles in.')}
+ save();draw();
+}
+function edit(id){
+ const a=S.appts.find(x=>x.id===id)||{date:day,time:'09:00',mins:60,client:'',address:'',jobs:[],price:0,notes:''};
+ const names=[...new Set([...S.services.map(s=>s.name),...a.jobs])];
+ const f=(l,n,t)=>`<label>${l}<input name="${n}" type="${t}" value="${esc(a[n])}" required></label>`;
+ $('#d').innerHTML=`<form method="dialog">${f('Client','client','text')}${f('Address and postcode','address','text')}${f('Date','date','date')}${f('Start','time','time')}${f('Length (minutes)','mins','number')}
+ <div class="jobs">${names.map(n=>`<label><input type="checkbox" name="jobs" value="${esc(n)}" ${a.jobs.includes(n)?'checked':''}>${esc(n)}</label>`).join('')}</div>
+ <label>Price (£), change if needed<input name="price" type="number" step="0.01" value="${a.price}"></label>
+ <label>Notes<textarea name="notes">${esc(a.notes)}</textarea></label>
+ <button value="ok">Save appointment</button> <button value="x" formnovalidate>Cancel</button> ${id?'<button value="del" formnovalidate>Delete</button>':''}</form>`;
+ const form=$('#d form');
+ form.querySelectorAll('[name=jobs]').forEach(c=>c.onchange=()=>form.price.value=new FormData(form).getAll('jobs').reduce((s,n)=>s+(S.services.find(x=>x.name===n)?.price||0),0));
+ form.onsubmit=e=>{
+  const act=e.submitter.value;if(act==='x')return;
+  if(act==='del'){if(!confirm('Delete this appointment?'))return;S.appts=S.appts.filter(x=>x.id!==id)}
+  else{const d=new FormData(form),n={...Object.fromEntries(d),jobs:d.getAll('jobs'),id:id||'a'+Date.now()};
+   S.appts=S.appts.filter(x=>x.id!==n.id).concat(n);day=n.date}
+  save();setTimeout(draw)};
+ $('#d').showModal();
+}
+function file(name,text){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([text]));a.download=name;a.click()}
+function csv(){const q=s=>'"'+String(s).replace(/^[=+\-@]/,"'$&").replace(/"/g,'""')+'"';
+ file('mileage.csv','Date,From,To,Miles\n'+[...new Set(S.appts.map(a=>a.date))].sort().flatMap(d=>legsFor(d).map(l=>[d,l.from,l.to,S.legs[l.key]?.mi??''].map(q).join(','))).join('\n'))}
+async function restore(f){try{const d=JSON.parse(await f.text());if(!Array.isArray(d.appts))throw 0;S=d;save();alert('Backup restored')}catch(e){alert('That is not a Hairdresser backup file')}draw()}
+if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js');
+draw();
+</script></html>
